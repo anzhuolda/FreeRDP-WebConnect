@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
     <head>
 	<link href='css/quicksand.css' rel='stylesheet' type='text/css'>
         <meta charset="utf-8" />
         <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" />
-        <title>FreeRDP WebConnect: offline</title>
+        <title>百宏 RDP-WebConnect: offline</title>
         <meta name="robots" content="nofollow" />
         <meta name="description" content="A HTML5 based RDP client">
         <meta name="viewport" content="width=device-width height=device-height user-scalable=no">
@@ -36,6 +36,7 @@
             function initBody(){
                 //apply old settings
                 settingsApply();
+                renderSavedServers();
                 initPopUpDeck();
             }
 
@@ -130,7 +131,7 @@
                     uri = wsBase;
                 }
                 if(title === undefined){
-                    title = "FreeRDP WebConnect: connected to " + $('rdphost').value.trim();
+                    title = "百宏 RDP-WebConnect: " + $('rdphost').value.trim();
                 }
                 if(!embedded){
                     $('dvLoading').setStyles({'visibility':'visible'});
@@ -146,7 +147,7 @@
                         button = $("rdpconnect");
                         button.removeEvents();
                         window.removeEvent('resize', OnDesktopSize);
-                        button.value = 'Disconnect';
+                        button.value = '断开';
                         button.addEvent('click', rdp.Disconnect.bind(rdp));
                         window.addEvent("beforeunload", rdp.Disconnect.bind(rdp));
                         });
@@ -158,7 +159,7 @@
                         }
                         button = $("rdpconnect");
                         button.removeEvents();
-                        button.value = 'Connect';
+                        button.value = '连接';
                         button.addEvent('click', function(){RDPStart();});
                         OnDesktopSize();
                         window.addEvent('resize', OnDesktopSize);
@@ -271,8 +272,8 @@
             function ResizeCanvas(sz) {
                 var w, h;
                 if (sz == 'auto') {
-                    w = window.getCoordinates().width;
-                    h = window.getCoordinates().height;
+                    w = Math.max(320, window.getCoordinates().width);
+                    h = Math.max(240, window.getCoordinates().height - 28);
                     if (RIMtablet) {
                         // Toplevel bar not removable
                         h -= 31;
@@ -282,11 +283,11 @@
                     }
                 } else {
                     var sza = sz.split('x');
-                    var w = sza[0];
-                    var h = sza[1];
+                    w = parseInt(sza[0],10);
+                    h = parseInt(sza[1],10);
                 }
-                $('screen').width = w-50;
-                $('screen').height = h-50;
+                $('screen').width = w;
+                $('screen').height = h;
                 $('screen').style["margin"] = "0 auto";
             }
 
@@ -344,6 +345,91 @@
                 }
             }
 
+            // Explicit local connection profiles, without passwords.
+            var profileKey = 'billion.rdp.servers.v1';
+            function loadSavedServers() {
+                try {
+                    var entries = JSON.parse(localStorage.getItem(profileKey) || '[]');
+                    if (!Array.isArray(entries)) return [];
+                    return entries.filter(function(p) {
+                        return p && typeof p.name === 'string' && typeof p.host === 'string' &&
+                            typeof p.user === 'string' && /^\d+$/.test(String(p.port)) &&
+                            Number(p.port) >= 1 && Number(p.port) <= 65535;
+                    }).slice(0,100).map(function(p) {
+                        return {name:p.name,host:p.host,port:Number(p.port),user:p.user};
+                    });
+                } catch (e) { return []; }
+            }
+            function writeSavedServers(entries) {
+                try {
+                    localStorage.setItem(profileKey, JSON.stringify(entries));
+                    return true;
+                } catch(e) {
+                    $('profileStatus').textContent = '浏览器无法保存连接信息。';
+                    return false;
+                }
+            }
+            function renderSavedServers(selected) {
+                var list = $('savedServer'), entries = loadSavedServers();
+                list.options.length = 0;
+                list.options.add(new Option('选择已保存的服务器',''));
+                entries.forEach(function(p,i) {
+                    list.options.add(new Option(p.name+' | '+p.host+':'+p.port,String(i)));
+                });
+                if (typeof selected === 'number' && entries[selected]) list.value = String(selected);
+                $('deleteServer').disabled = list.value === '';
+            }
+            function selectSavedServer() {
+                var list = $('savedServer'), entries = loadSavedServers();
+                $('deleteServer').disabled = list.value === '';
+                if (list.value === '') return;
+                var p = entries[Number(list.value)];
+                if (!p) return;
+                $('profileName').value = p.name;
+                if (!$('rdphost').disabled) $('rdphost').value = p.host;
+                if (!$('rdpport').disabled) $('rdpport').value = p.port;
+                if (!$('rdpuser').disabled) $('rdpuser').value = p.user;
+                if (!$('rdppass').disabled) $('rdppass').value = '';
+                $('profileStatus').textContent = '已填入连接信息，请输入密码后连接。';
+            }
+            function saveServer() {
+                var host = $('rdphost').value.trim(), port = $('rdpport').value.trim();
+                var user = $('rdpuser').value.trim(), name = $('profileName').value.trim() || host;
+                if (!host || !/^\d+$/.test(port) || Number(port)<1 || Number(port)>65535) {
+                    $('profileStatus').textContent = '请填写服务器地址和有效端口。'; return;
+                }
+                var entries = loadSavedServers(), index = -1;
+                for (var i=0;i<entries.length;i++) if(entries[i].name===name){index=i;break;}
+                if(index<0) {
+                    if(entries.length>=100){$('profileStatus').textContent='最多保存 100 台服务器。';return;}
+                    index=entries.length;
+                }
+                entries[index]={name:name,host:host,port:Number(port),user:user};
+                if(writeSavedServers(entries)){
+                    renderSavedServers(index);
+                    $('profileStatus').textContent='连接信息已保存（不含密码）。';
+                }
+            }
+            function deleteServer() {
+                var list=$('savedServer'), entries=loadSavedServers();
+                if(list.value==='' || !entries[Number(list.value)] || !confirm('删除此保存的服务器？')) return;
+                entries.splice(Number(list.value),1);
+                if(writeSavedServers(entries)){
+                    renderSavedServers();
+                    $('profileName').value='';
+                    $('profileStatus').textContent='已删除保存的连接。';
+                }
+            }
+            function toggleFullScreen() {
+                var root=document.documentElement, current=document.fullscreenElement||document.webkitFullscreenElement;
+                var action=current?(document.exitFullscreen||document.webkitExitFullscreen):(root.requestFullscreen||root.webkitRequestFullscreen);
+                if(!action){alert('请使用 F11 切换全屏。');return;}
+                try{
+                    var result=action.call(current?document:root);
+                    if(result && result.catch) result.catch(function(){alert('请使用 F11 切换全屏。');});
+                } catch(e){alert('请使用 F11 切换全屏。');}
+            }
+
             var RDPCookieKey = "RDPinfoJSON";
             //sets a cookie with the settings inserted in the form
             function settingsSet(){
@@ -357,20 +443,20 @@
                 var cookie = document.cookie;
                 if(cookie){
                     var cookieValues = cookie.split(';');
-                    var i = 0;
-                    //get the cookie for infoJSON
-                    while(cookieValues[i].indexOf(RDPCookieKey) == -1){
-                        i++;
+                    var raw=null, prefix=RDPCookieKey+'=';
+                    for(var i=0;i<cookieValues.length;i++){
+                        var item=cookieValues[i].trim();
+                        if(item.indexOf(prefix)===0){raw=item.substring(prefix.length);break;}
                     }
-                    //get the value of the cookie then parse it to a JSON
+                    if(raw===null)return;
                     try{
-                        var infoJSON = JSON.parse(cookieValues[i].split('=')[1]);
+                        var infoJSON=JSON.parse(raw);
                         //if we found a JSON we apply the values to the form fields
                         if(infoJSON){
-                            $('rdphost').set('value',infoJSON.host);
-                            $('rdpport').set('value',infoJSON.port);
-                            $('rdppcb').set('value',infoJSON.pcb);
-                            $('rdpuser').set('value',infoJSON.user);
+                            if (!$('rdphost').disabled && infoJSON.host != null) $('rdphost').set('value',infoJSON.host);
+                            if (!$('rdpport').disabled && infoJSON.port != null) $('rdpport').set('value',infoJSON.port);
+                            if (!$('rdppcb').disabled && infoJSON.pcb != null) $('rdppcb').set('value',infoJSON.pcb);
+                            if (!$('rdpuser').disabled && infoJSON.user != null) $('rdpuser').set('value',infoJSON.user);
                             $('nowallp').set('checked', infoJSON.nowallp != 0);
                             $('nowdrag').set('checked', infoJSON.nowdrag != 0);
                             $('nomani').set('checked', infoJSON.nomani != 0);
@@ -414,7 +500,7 @@
 
             window.addEvent('domready', function() {
 
-                    var querystring = window.location.href.slice(window.location.href.indexOf('?'))
+                    var querystring = window.location.search;
 
                     $('dtsize').addEvent('change', OnDesktopSize);
                     var tabs = new SimpleTabs('rdpdialog',{selector:'h4'});
@@ -424,19 +510,7 @@
                         $('perf').value = '2';
                     }
                     window.addEvent('resize', OnDesktopSize);
-                    // Special handling of webkit nightly builds
-                    var webkitOK = false;
-                    var wkVA = RegExp("( AppleWebKit/)([^ ]+)").exec(navigator.userAgent);
-                    if (wkVA && (wkVA.length > 2)) {
-                        if (wkVA[2].indexOf('+') != -1) {
-                            webkitOK = true;
-                        }
-                    }
-                    var wsOK = RIMtablet || webkitOK ||
-                        (Browser.firefox && (Browser.version >= 11.0)) ||
-                        (Browser.chrome && (Browser.version >= 17)) ||
-                        (Browser.safari && (Browser.version >= 6)) ||
-                        (Browser.ie && (Browser.version >= 10.0));
+                    var wsOK = !!(window.WebSocket && $('screen').getContext && $('screen').getContext('2d'));
                     if(externalConnection == true)
                     {
                         RDPStart();
@@ -501,7 +575,8 @@
                     Multilanguage keyboard
                 </li>
             </ul>
-            <button id="disconnect" type="button" style="float:right; margin-right:40px; margin-top:2px">Disconnect</button>
+            <button id="billionFullscreen" type="button" onclick="toggleFullScreen()" style="margin-left:10px">全屏 / 退出全屏</button>
+            <button id="disconnect" type="button" style="float:right; margin-right:40px; margin-top:2px">断开连接</button>
         </div>
         <div id="IMEhelper" style="z-index:1111;visibility:hidden;height:auto;width:auto;display:inline;position:absolute;background-color:#ffffff;"></div>
         <canvas id="screen">
@@ -511,34 +586,39 @@
         <noscript><p class="error">Please enable JavaScript.</p></noscript>
         <table width="400px" id="maindialog" class="invisible">
 	    <tr><td>
-		<div style="margin-left:auto; margin-right:auto; width:60%; position:relative;">
-		<a href="http://www.cloudbase.it">
-		<img src='images/CBSL_web_logo3.png' style="margin-left:auto; margin-right:auto;">
-		</a></div></img>
+		<div class="billion-brand"><strong>百宏 RDP-WebConnect</strong><span>Billion Remote Desktop Gateway</span></div>
             </td></tr>
             <tr>
                 <td>
                     <div id="rdpdialog" class="dialog">
-                        <h4 title="Main connection settings">General</h4>
+                        <h4 title="Main connection settings">连接</h4>
                         <div>
+                            <section class="billion-profiles" aria-label="服务器管理">
+                                <label for="savedServer">已保存的服务器</label>
+                                <select id="savedServer" onchange="selectSavedServer()"><option value="">选择已保存的服务器</option></select>
+                                <label for="profileName">连接名称（可选）</label>
+                                <input id="profileName" type="text" maxlength="80" placeholder="例如：办公服务器" />
+                                <div class="billion-actions"><button id="saveServer" type="button" onclick="saveServer()">保存 / 更新</button> <button id="deleteServer" type="button" onclick="deleteServer()" disabled>删除</button></div>
+                                <small id="profileStatus" role="status">连接信息仅保存在本浏览器，不保存密码。</small>
+                            </section>
                             <form onkeypress="if (event.keyCode == 13) { document.getElementById('rdpconnect').focus();document.getElementById('rdpconnect').click(); return event.preventDefault();}">
                                 <fieldset>
-                                    <legend>Session parameters</legend>
+                                    <legend>连接参数</legend>
                                     <table>
                                         <tr>
-                                            <td class="key"><label for="host">Hostname:</label></td>
+                                            <td class="key"><label for="host">服务器地址：</label></td>
                                             <td><input id="rdphost" type="text" name="host" value="%COOKIE_LASTHOST%" %DISABLED_HOST%/></td>
                                         </tr>
                                         <tr>
-                                            <td class="key"><label for="user">User:</label></td>
+                                            <td class="key"><label for="user">帐号：</label></td>
                                             <td><input id="rdpuser" type="text" name="user" value="%COOKIE_LASTUSER%" %DISABLED_USER% /></td>
                                         </tr>
                                         <tr>
-                                            <td class="key"><label for="pass">Password:</label></td>
+                                            <td class="key"><label for="pass">密码：</label></td>
                                             <td><input id="rdppass" type="password" name="pass" value="%COOKIE_LASTPASS%" autocomplete="off" %DISABLED_PASS% /></td>
                                         </tr>
                                         <tr>
-                                            <td class="key"><label for="dtsize">Desktop size:</label></td>
+                                            <td class="key"><label for="dtsize">桌面分辨率：</label></td>
                                             <td>
                                                 <select id="dtsize" name="dtsize">
                                                     <option>640x480</option>
@@ -546,25 +626,25 @@
                                                     <option>1024x768</option>
                                                     <option>1280x960</option>
                                                     <option>1280x1024</option>
-                                                    <option value="auto" selected>Available Area</option>
+                                                    <option>1366x768</option><option>1600x900</option><option>1920x1080</option><option>2560x1440</option><option value="auto" selected>连接时适应窗口</option>
                                                 </select>
                                             </td>
                                         </tr>
                                         <tr>
-                                            <td class="buttons" colspan="2"><input id="rdpconnect" type="button" value="Connect" /></td>
+                                            <td class="buttons" colspan="2"><input id="rdpconnect" type="button" value="连接" /></td>
                                         </tr>
                                     </table>
                                 </fieldset>
                             </form>
                         </div>
-                        <h4 title="Advanced session parameters">Advanced</h4>
+                        <h4 title="Advanced session parameters">高级</h4>
                         <div>
                             <form onsubmit="event.preventDefault(); return false;">
                                 <fieldset>
-                                    <legend>Advanced session parameters</legend>
+                                    <legend>高级连接参数</legend>
                                     <table>
                                         <tr>
-                                            <td class="key"><label for="port">Port:</label></td>
+                                            <td class="key"><label for="port">端口：</label></td>
                                             <td><input id="rdpport" name="port" type="text" size="6" maxlen="5" value="%DEFAULT_PORT%" %DISABLED_PORT% /></td>
                                         </tr>
 					<tr>
@@ -572,7 +652,7 @@
 						<td><input id="rdppcb" type="text" name="pcb" value="%COOKIE_LASTPCB%" %DISABLED_PCB%/></td>
 					</tr>
                                         <tr>
-                                            <td class="key"><label for="perf">Performance:</label></td>
+                                            <td class="key"><label for="perf">网络性能：</label></td>
                                             <td>
                                                 <select id="perf" name="perf" %DISABLED_PERF%>
                                                     <option value="0" %SELECTED_PERF0%>LAN</option>
@@ -582,31 +662,31 @@
                                             </td>
                                         </tr>
                                         <tr>
-                                            <td class="key"><label for="nowallp">Disable wallpaper:</label></td>
+                                            <td class="key"><label for="nowallp">禁用壁纸：</label></td>
                                             <td><input id="nowallp" name="nowallp" type="checkbox" %CHECKED_NOWALLP%/></td>
                                         </tr>
                                         <tr>
-                                            <td class="key"><label for="nowdrag">Disable full window drag:</label></td>
+                                            <td class="key"><label for="nowdrag">禁用完整窗口拖动：</label></td>
                                             <td><input id="nowdrag" name="nowdrag" type="checkbox" %CHECKED_NOWDRAG%/></td>
                                         </tr>
                                         <tr>
-                                            <td class="key"><label for="nomani">Disable menu animation:</label></td>
+                                            <td class="key"><label for="nomani">禁用菜单动画：</label></td>
                                             <td><input id="nomani" name="nomani" type="checkbox" %CHECKED_NOMANI%/></td>
                                         </tr>
                                         <tr>
-                                            <td class="key"><label for="notheme">Disable theming:</label></td>
+                                            <td class="key"><label for="notheme">禁用主题：</label></td>
                                             <td><input id="notheme" name="notheme" type="checkbox" %CHECKED_NOTHEME%/></td>
                                         </tr>
                                         <tr>
-                                            <td class="key"><label for="nonla">Disable network level authentication:</label></td>
+                                            <td class="key"><label for="nonla">禁用 NLA：</label></td>
                                             <td><input id="nonla" name="nonla" type="checkbox" %CHECKED_NONLA%/></td>
                                         </tr>
                                         <tr>
-                                            <td class="key"><label for="notls">Disable TLS:</label></td>
+                                            <td class="key"><label for="notls">禁用 TLS：</label></td>
                                             <td><input id="notls" name="notls" type="checkbox" %CHECKED_NOTLS%/></td>
                                         </tr>
                                         <tr>
-                                            <td class="key"><label for="fntlm">Force NTLM auth:</label></td>
+                                            <td class="key"><label for="fntlm">强制 NTLM 认证：</label></td>
                                             <td>
                                                 <select id="fntlm" name="fntlm" %DISABLED_FNTLM%>
                                                     <option value="0" %SELECTED_FNTLM0%>disabled</option>
@@ -620,9 +700,9 @@
                             </form>
                             <br />
                         </div>
-                        <h4 title="Show version info">About</h4>
+                        <h4 title="Show version info">关于</h4>
                         <div class="about">
-                            <h2>FreeRDP WebConnect</h2>
+                            <h2>百宏 RDP-WebConnect</h2><p>Based on FreeRDP-WebConnect / Cloudbase Solutions</p>
                             Version %VERSION%
                         </div>
                     </div>
